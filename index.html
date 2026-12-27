@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#3d9be9">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Snow Tracker">
+  <meta name="description" content="Mountain Collective snow forecasts from NOAA and real SNOTEL sensor snow totals.">
+  <title>Snow Tracker</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png" type="image/png" sizes="192x192">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+  <div class="sky" aria-hidden="true">
+    <div class="sun"></div>
+    <div class="snowflakes" id="flakes"></div>
+    <svg class="ridges" viewBox="0 0 390 220" preserveAspectRatio="none">
+      <path d="M0 150 L60 80 L95 120 L150 40 L205 118 L250 70 L310 135 L350 100 L390 140 L390 220 L0 220Z" fill="#d7ecfb"/>
+      <path d="M150 40 L168 66 L160 62 L150 74 L140 62 L132 66Z" fill="#ffffff"/>
+      <path d="M250 70 L262 88 L256 85 L250 94 L243 85 L238 88Z" fill="#ffffff"/>
+      <path d="M0 185 L50 140 L110 178 L170 120 L230 180 L290 135 L340 176 L390 150 L390 220 L0 220Z" fill="#f4fbff"/>
+      <path d="M170 120 L184 140 L177 137 L170 148 L162 137 L156 140Z" fill="#ffffff"/>
+    </svg>
+  </div>
+
+  <main id="overview" class="screen">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-icon" id="brandIcon"></span>
+        <div>
+          <h1>Snow Tracker</h1>
+          <p class="sub">Mountain Collective · Western US</p>
+        </div>
+      </div>
+      <button class="icon-btn" id="refreshBtn" aria-label="Refresh data" title="Refresh">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v5h-5"/></svg>
+      </button>
+    </header>
+
+    <div class="seg" role="tablist" aria-label="Resort range">
+      <button class="seg-btn active" data-range="drive" role="tab" aria-selected="true">Driveable ≤4.5 hrs</button>
+      <button class="seg-btn" data-range="all" role="tab" aria-selected="false">All Western US</button>
+    </div>
+
+    <section id="hero" class="hero" aria-live="polite"></section>
+
+    <div class="list-head">
+      <h2>Resorts</h2>
+      <div class="sort-wrap">
+        <label for="sortSel" class="sr-only">Sort resorts</label>
+        <select id="sortSel">
+          <option value="best">Best Pick</option>
+          <option value="snow24">Most 24h Snow</option>
+          <option value="storm7">Biggest 7-Day Storm</option>
+          <option value="closest">Closest to Idaho Falls</option>
+        </select>
+      </div>
+    </div>
+    <section id="resortList" class="resort-list"></section>
+
+    <footer class="sources">
+      <p><strong>Real data only.</strong> Forecasts: NOAA National Weather Service. Last 24h snow: USDA NRCS SNOTEL mountain sensors. Cross-check: NOAA GFS model via Open-Meteo. No resort-reported numbers.</p>
+      <p id="statusLine" class="status"></p>
+    </footer>
+  </main>
+
+  <section id="detail" class="detail" hidden aria-label="Resort details">
+    <header class="detail-bar">
+      <button class="icon-btn back" id="backBtn" aria-label="Back to overview">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>
+        <span>Resorts</span>
+      </button>
+      <div class="detail-title" id="detailTitle"></div>
+      <div class="arrows">
+        <button class="icon-btn" id="prevBtn" aria-label="Previous resort"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button>
+        <button class="icon-btn" id="nextBtn" aria-label="Next resort"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></button>
+      </div>
+    </header>
+    <div class="pager" id="pager"></div>
+    <nav class="dots" id="dots" aria-label="Resort pages"></nav>
+  </section>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
