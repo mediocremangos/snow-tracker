@@ -1,5 +1,5 @@
 // Snow Tracker service worker
-const CACHE = 'snow-tracker-v1.0.0';
+const CACHE = 'snow-tracker-v1.1.0';
 const ASSETS = ['./', './index.html', './css/app.css', './js/app.js', './js/logic.js', './js/data.js', './js/resorts.js',
   './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png', './icons/apple-touch-icon.png', './data/demo.json'];
 

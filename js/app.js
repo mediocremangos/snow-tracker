@@ -94,10 +94,20 @@ function renderHero() {
   const storm = best.total7 >= 6;
   hero.classList.toggle('storm', storm);
   hero.dataset.id = best.resort.id;
-  const bdSnow = bd ? (bd.snowIn || 0) : null;
-  const prevSnow = bi > 0 ? (best.days[bi - 1].snowIn || 0) : 0;
-  const snowLine = bdSnow >= 1 ? fmtIn(bdSnow) : (prevSnow >= 1 ? fmtIn(prevSnow) : fmtIn(bdSnow));
-  const snowCap = bdSnow >= 1 ? 'NOAA snow that day' : (prevSnow >= 1 ? 'snow the day before' : 'NOAA snow that day');
+  const fresh = bd ? (bd.freshIn != null ? bd.freshIn : (bd.snowIn || 0)) : null;
+  const daytime = bd ? (bd.daytimeIn || 0) : 0;
+  const snowLine = fmtIn(fresh);
+  const snowCap = 'First chair (4 PM–9 AM)';
+  const dayNote = daytime >= 0.5 ? `<span class="bd-daytime">+${fmtIn(daytime)} daytime</span>` : '';
+  let todayNote = '';
+  if (bd && bi === 0 && bd.freshPartial) {
+    const measured = best.snotel && best.snotel.ok && best.snotel.newSnow24h != null ? best.snotel.newSnow24h : null;
+    todayNote = bd.freshWindowPassed
+      ? `Today's first-chair window has partly passed.${measured != null ? ` SNOTEL measured ${fmtIn(measured)} in the last 24h.` : ''}`
+      : "Today's first-chair window is only partly in the NOAA forecast.";
+  } else if (bd && bi === 0 && bd.freshWindowPassed) {
+    todayNote = "Today's first-chair window (4 PM–9 AM) has already passed.";
+  }
   hero.innerHTML = `
     ${ridgeSvg()}
     <span class="eyebrow">★ Best Pick · ${fmtAway(best.resort.driveHours)}</span>
@@ -107,8 +117,9 @@ function renderHero() {
     </div>
     <div class="bestday">
       <div><div class="bd-label">Best day</div><div class="bd-day">${bd ? esc(bi === 0 ? 'Today' : bd.weekday) + ' ' + shortDate(bd.date) : '—'}</div></div>
-      <div class="bd-snow"><b>${snowLine}</b><span>${snowCap}</span></div>
+      <div class="bd-snow"><b>${snowLine}</b><span>${snowCap}</span>${dayNote}</div>
     </div>
+    ${todayNote ? `<p class="why today-note">${esc(todayNote)}</p>` : ''}
     <p class="why">${esc(explainPick(best))}</p>`;
 }
 
@@ -158,17 +169,21 @@ function renderOverview() {
 function detailPageHtml(m) {
   const r = m.resort, s = m.snotel || {};
   const bi = m.bestDayIndex;
-  const maxSnow = Math.max(1, ...m.days.map(d => Math.max(d.snowIn || 0, d.gfsIn || 0)));
+  const maxSnow = Math.max(1, ...m.days.map(d => d.freshIn || 0));
   const sensorOk = s.ok;
   const new24 = sensorOk ? s.newSnow24h : null;
   const days = m.days.map((d, i) => {
-    const pct = Math.round(((d.snowIn || 0) / maxSnow) * 100);
+    const fresh = d.freshIn != null ? d.freshIn : d.snowIn;
+    const daytime = d.daytimeIn;
+    const pct = Math.round(((fresh || 0) / maxSnow) * 100);
+    const partial = i === 0 && d.freshPartial ? '<small class="partial">partial</small>' : '';
+    const dayZero = daytime == null || daytime === 0;
     return `<div class="day ${i === bi ? 'best' : ''}" data-date="${d.date}">
-      <div><span class="d-name">${esc(dayLabel(d, i))}</span><span class="d-date">${shortDate(d.date)}</span>${i === bi ? `<span class="best-badge">${skierSvg(12, '#5a3a00')} BEST DAY</span>` : ''}</div>
-      <div class="bar-wrap"><div class="bar"><i style="width:${pct}%"></i></div></div>
-      <div class="snow">${d.snowIn == null ? '—' : fmtIn(d.snowIn)}<small>GFS ${d.gfsIn == null ? '—' : fmtIn(d.gfsIn)}</small></div>
+      <div class="d-label"><span class="d-name">${esc(dayLabel(d, i))}</span><span class="d-date">${shortDate(d.date)}</span>${i === bi ? `<span class="best-badge">${skierSvg(12, '#5a3a00')} BEST DAY</span>` : ''}</div>
+      <div class="snow overnight">${fresh == null ? '—' : fmtIn(fresh)}${partial}</div>
+      <div class="snow daytime${dayZero ? ' zero' : ''}">${daytime == null ? '—' : fmtIn(daytime)}</div>
       <div class="temps">${deg(d.highF)} <span>${deg(d.lowF)}</span></div>
-      <div class="wind">Wind ${d.windMph ?? '—'} mph${d.gustMph != null ? ', gusts ' + d.gustMph + ' mph' : ''}${d.popPct != null ? ' · ' + d.popPct + '% precip' : ''}</div>
+      <div class="day-sub"><div class="bar-wrap"><div class="bar" aria-hidden="true"><i style="width:${pct}%"></i></div></div><div class="wind">Wind ${d.windMph ?? '—'} mph${d.gustMph != null ? ', gusts ' + d.gustMph + ' mph' : ''}${d.popPct != null ? ' · ' + d.popPct + '% precip' : ''}</div></div>
     </div>`;
   }).join('');
 
@@ -210,8 +225,14 @@ function detailPageHtml(m) {
 
       <section class="card panel forecast-panel">
         <h3>7-Day Storm Forecast <span class="tag">NOAA NWS</span></h3>
+        <div class="day-head" aria-hidden="true">
+          <span>Day</span>
+          <span class="h-num">Overnight<small>4 PM–9 AM</small></span>
+          <span class="h-num">Daytime<small>9 AM–4 PM</small></span>
+          <span class="h-num">High / Low</span>
+        </div>
         <div class="days">${days || '<p>Forecast unavailable.</p>'}</div>
-        <p class="legend">Big number = NOAA expected snowfall for that calendar day (mountain local time). GFS = NOAA GFS model cross-check. Best Day weighs snow that day, fresh snow from the day before, and wind.</p>
+        <p class="legend">Overnight = 4 PM prev day – 9 AM (first chair)<br>Daytime = 9 AM – 4 PM</p>
       </section>
 
       <section class="links">

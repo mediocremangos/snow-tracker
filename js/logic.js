@@ -140,6 +140,63 @@ const minOf = a => Math.min(...a);
 const avgOf = a => a.reduce((x, y) => x + y, 0) / a.length;
 
 /**
+ * Ski-day snowfall buckets.
+ * First-chair fresh snow for ski day D = 4:00 PM local on D-1 through 8:59 AM local on D.
+ * Daytime snow for ski day D = 9:00 AM through 3:59 PM local on D.
+ * Each hour maps to exactly one bucket:
+ *   local hour 16..23 on date X -> freshIn of X+1
+ *   local hour 0..8 on date X   -> freshIn of X
+ *   local hour 9..15 on date X  -> daytimeIn of X
+ * Returns Map<skiDay, { freshIn, daytimeIn }> in inches (unrounded).
+ */
+export function skiDayBuckets(series, tz) {
+  const days = new Map();
+  const add = (key, field, inches) => {
+    if (!days.has(key)) days.set(key, { freshIn: 0, daytimeIn: 0 });
+    days.get(key)[field] += inches;
+  };
+  if (!series || !Array.isArray(series.values)) return days;
+  for (const v of series.values) {
+    if (v.value == null) continue;
+    const [s, e] = parseValidTime(v.validTime);
+    const total = toInches(v.value, series.uom);
+    const nHours = Math.max(1, Math.round((e - s) / 3600000));
+    const perHour = total / nHours;
+    for (let i = 0; i < nHours; i++) {
+      const lp = localParts(s + i * 3600000 + 60000, tz);
+      if (lp.hour >= 16) add(addDays(lp.date, 1), 'freshIn', perHour);
+      else if (lp.hour <= 8) add(lp.date, 'freshIn', perHour);
+      else add(lp.date, 'daytimeIn', perHour);
+    }
+  }
+  return days;
+}
+
+/** Earliest instant covered by an NWS series, or null. */
+export function seriesStartMs(series) {
+  if (!series || !Array.isArray(series.values) || !series.values.length) return null;
+  let min = Infinity;
+  for (const v of series.values) {
+    const [s] = parseValidTime(v.validTime);
+    if (s < min) min = s;
+  }
+  return Number.isFinite(min) ? min : null;
+}
+
+/** UTC ms for a local wall time in tz. Walks hourly offsets so DST is handled. */
+export function localWallToMs(dateKey, hour, tz) {
+  const [y, m, d] = dateKey.split('-').map(Number);
+  // Start from UTC midnight of that date, then search +/- 14h.
+  const base = Date.UTC(y, m - 1, d, 0, 0);
+  for (let off = -36; off <= 36; off++) {
+    const t = base + off * 3600000;
+    const lp = localParts(t, tz);
+    if (lp.date === dateKey && lp.hour === hour && lp.minute === 0) return t;
+  }
+  return base;
+}
+
+/**
  * Parse an NWS forecastGridData response into per-local-day rows for the next `numDays` days
  * starting today (local mountain date).
  */
@@ -147,6 +204,8 @@ export function parseNoaaGrid(grid, tz, nowMs = Date.now(), numDays = 7) {
   const p = grid && grid.properties ? grid.properties : grid;
   if (!p) return { days: [], updated: null };
   const snow = accumulateByLocalDay(p.snowfallAmount, tz);
+  const ski = skiDayBuckets(p.snowfallAmount, tz);
+  const coverStart = seriesStartMs(p.snowfallAmount);
   const tempH = expandHourly(p.temperature, tempToF);
   const windH = expandHourly(p.windSpeed, toMph);
   const gustH = expandHourly(p.windGust, toMph);
@@ -184,11 +243,21 @@ export function parseNoaaGrid(grid, tz, nowMs = Date.now(), numDays = 7) {
       // still include the day with nulls so the UI shows the gap honestly
     }
     const sk = sky.get(key);
+    const bucket = ski.get(key) || { freshIn: 0, daytimeIn: 0 };
+    const freshIn = round1(bucket.freshIn);
+    const daytimeIn = round1(bucket.daytimeIn);
+    const skiTotal = round1(bucket.freshIn + bucket.daytimeIn);
     days.push({
       date: key,
       weekday: weekdayOfKey(key),
       weekend: isWeekendKey(key),
-      snowIn: snow.has(key) ? round1(snow.get(key)) : (i < numDays - 1 ? 0 : null),
+      freshIn,
+      daytimeIn,
+      // 24-hour ski-day total ending at 4 PM (first-chair window + daytime window)
+      snowIn: ski.has(key) ? skiTotal : (i < numDays - 1 ? 0 : null),
+      calendarSnowIn: snow.has(key) ? round1(snow.get(key)) : (i < numDays - 1 ? 0 : null),
+      freshPartial: false,
+      freshWindowPassed: false,
       highF: roundOrNull(hiDay.has(key) ? hiDay.get(key) : tMax.get(key)),
       lowF: roundOrNull(loDay.has(key) ? loDay.get(key) : tMin.get(key)),
       windMph: roundOrNull(wMax.get(key)),
@@ -196,6 +265,18 @@ export function parseNoaaGrid(grid, tz, nowMs = Date.now(), numDays = 7) {
       popPct: roundOrNull(popMax.get(key)),
       snowyDaytime: sk ? sk.snow / Math.max(1, sk.n) >= 0.5 : null,
     });
+  }
+
+  // Today edge case: NWS often drops hours already in the past, so today's
+  // first-chair window (4 PM yesterday -> 9 AM today) may be incomplete.
+  if (days.length) {
+    const todayKey = days[0].date;
+    const windowStart = localWallToMs(addDays(todayKey, -1), 16, tz);
+    const nowLocal = localParts(nowMs, tz);
+    const passed = nowLocal.hour >= 9;
+    const partial = coverStart != null && coverStart > windowStart + 30 * 60000;
+    days[0].freshWindowPassed = passed;
+    days[0].freshPartial = partial;
   }
 
   // current conditions: latest hour at or before now
@@ -339,15 +420,18 @@ export function parseOpenMeteo(loc, nowMs = Date.now()) {
  * penalizes strong wind/gusts and very cold temps. Transparent and deterministic.
  */
 export function dayScore(day, prevDay) {
-  const snow = day.snowIn || 0;
-  const prevSnow = prevDay && prevDay.snowIn ? prevDay.snowIn : 0;
-  let s = Math.min(snow, 24) / 24 * 60;          // up to 60 pts for snow that day
-  s += Math.min(prevSnow, 18) / 18 * 25;          // up to 25 pts for previous-day snow (powder morning)
+  // First-chair fresh snow is the main driver. prevDay is unused now because
+  // overnight snow is already inside freshIn, and counting it again would double-count.
+  void prevDay;
+  const fresh = day.freshIn != null ? day.freshIn : (day.snowIn || 0);
+  const daytime = day.daytimeIn || 0;
+  let s = Math.min(fresh, 18) / 18 * 70;          // up to 70 pts for first-chair snow
+  s += Math.min(daytime, 12) / 12 * 15;           // up to 15 pts for daytime refreshes
   const gust = day.gustMph ?? day.windMph ?? 0;
   if (gust > 25) s -= Math.min(20, (gust - 25) * 0.8); // wind penalty
   if (day.highF != null && day.highF < 0) s -= 5;
   if (day.highF != null && day.highF > 38) s -= 5;     // warm/wet snow
-  if (snow < 1 && prevSnow < 1) s += 5 * (gust <= 20 ? 1 : 0.3); // pleasant non-storm day baseline
+  if (fresh < 1 && daytime < 1) s += 5 * (gust <= 20 ? 1 : 0.3); // pleasant non-storm day baseline
   return Math.round(Math.max(0, Math.min(100, s)) * 10) / 10;
 }
 
@@ -373,7 +457,9 @@ export function resortScore(r) {
   const days = r.days || [];
   const total7 = days.reduce((a, d) => a + (d.snowIn || 0), 0);
   const bi = r.bestDayIndex ?? pickBestDay(days);
-  const bestSnow = bi >= 0 ? (days[bi].snowIn || 0) + (days[bi - 1] && bi > 0 ? 0.5 * (days[bi - 1].snowIn || 0) : 0) : 0;
+  const bestSnow = bi >= 0
+    ? ((days[bi].freshIn != null ? days[bi].freshIn : (days[bi].snowIn || 0)) + 0.25 * (days[bi].daytimeIn || 0))
+    : 0;
   const measured = r.snotel && r.snotel.ok && r.snotel.newSnow24h != null ? r.snotel.newSnow24h : 0;
   const gust = bi >= 0 ? (days[bi].gustMph ?? 0) : 0;
   const windPen = gust > 30 ? Math.min(8, (gust - 30) * 0.4) : 0;
@@ -402,9 +488,22 @@ export function explainPick(r) {
   if (bi >= 0) {
     const d = days[bi];
     const label = d.weekday + ' ' + d.date.slice(5).replace('-', '/');
-    if ((d.snowIn || 0) >= 1) parts.push(`${label} looks like the best day, with about ${fmtIn(d.snowIn)} of NOAA snow`);
-    else if (bi > 0 && (days[bi - 1].snowIn || 0) >= 1) parts.push(`${label} looks like the best day, the morning after about ${fmtIn(days[bi - 1].snowIn)} of snow`);
-    else parts.push(`No big storm in the next 7 days; ${label} has the calmest forecast`);
+    const fresh = d.freshIn != null ? d.freshIn : (d.snowIn || 0);
+    const daytime = d.daytimeIn || 0;
+    if (fresh >= 1 || daytime >= 1) {
+      let line = `${label} looks like the best day, with about ${fmtIn(fresh)} fresh for first chair (4 PM–9 AM)`;
+      if (daytime >= 1) line += `, plus ${fmtIn(daytime)} during the day`;
+      parts.push(line);
+    } else {
+      parts.push(`No big storm in the next 7 days; ${label} has the calmest forecast`);
+    }
+    if (bi === 0 && d.freshPartial) {
+      parts.push(d.freshWindowPassed
+        ? "Today's first-chair window (4 PM–9 AM) has partly passed, and NOAA may have dropped earlier hours"
+        : "Today's first-chair window is only partly covered by the NOAA forecast");
+    } else if (bi === 0 && d.freshWindowPassed) {
+      parts.push("Today's first-chair window (4 PM–9 AM) has already passed");
+    }
   }
   parts.push(`${fmtIn(total7)} forecast over 7 days`);
   if (r.snotel && r.snotel.ok && r.snotel.newSnow24h != null) parts.push(`${fmtIn(r.snotel.newSnow24h)} measured by SNOTEL in the last 24h`);
